@@ -67,7 +67,7 @@ Bank statement (CSV / PDF)
 |---|---|
 | Synthetic data generator with ground truth |
 | Mock ERP API (Django REST Framework) | 
-| German CSV parser (pandas + Pydantic) | 
+| German CSV parser with reject handling (pandas + Pydantic) |
 | PDF extraction + LLM fallback |
 | Matching engine |
 | Decision logic (auto-book / review / reject) |
@@ -88,8 +88,10 @@ bank-reconciliation/
 │   ├── check_data.py    # sanity checks for the generated files
 │   ├── README.md        # dataset documentation
 │   └── output/          # generated CSV files
-├── reconciler/          # (planned) the reconciliation pipeline, plain Python
-├── tests/               # (planned) tests for the reconciler
+├── reconciler/          # plain-Python reconciliation package (no Django imports)
+│   ├── models.py         # validated transaction model
+│   └── parsers/          # bank statement parsers
+├── tests/               # tests for the reconciler
 └── README.md
 ```
 
@@ -210,13 +212,20 @@ cd bank_erp
 pytest
 ```
 
+Run the standalone reconciler parser tests from the repository root:
+
+```powershell
+python -m pip install -r requirements-reconciler.txt
+python -m pytest tests\test_csv_parser.py
+```
+
 ---
 
 ## Roadmap
 
 - [x] Synthetic data generator with ground truth
 - [x] Mock ERP with idempotent payments and token auth
-- [ ] German CSV parser with reject handling
+- [x] German CSV parser with reject handling
 - [ ] PDF extraction with LLM structured-output fallback
 - [ ] Matching engine (regex, fuzzy names, amounts, confidence scores)
 - [ ] Partial, over- and multi-invoice payment handling
@@ -229,7 +238,7 @@ pytest
 
 ## Tech stack
 
-Python, Django, Django REST Framework, SQLite (PostgreSQL planned), pytest. Planned: pandas, Pydantic, pdfplumber, rapidfuzz, tenacity, an LLM API (OpenAI or Gemini) for fallback extraction, n8n, Docker Compose.
+Python, Django, Django REST Framework, SQLite (PostgreSQL planned), pytest, pandas, and Pydantic v2. Planned: pdfplumber, rapidfuzz, tenacity, an LLM API (OpenAI or Gemini) for fallback extraction, n8n, Docker Compose.
 
 ## Limitations
 
