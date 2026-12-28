@@ -59,3 +59,13 @@ python data/generate_data.py --seed 123
 ```
 
 The generator uses a local `random.Random` instance and writes all three CSV files to `data/output/`. The same seed recreates byte-identical CSV files.
+
+## Generate PDF statements
+
+Run the PDF generator from the project root after generating the CSV data:
+
+```powershell
+python data/generate_pdfs.py
+```
+
+It reads `data/output/bank_statement.csv` and writes the table and block-layout statements to `data/output/`. Override the input and destination with `--csv` and `--out-dir`.
