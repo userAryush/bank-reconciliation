@@ -20,6 +20,7 @@ class ParseResult:
     transactions: list[Transaction]
     rejects: list[dict[str, Any]]
     warnings: list[str] = field(default_factory=list)
+    method: str = "rules"
 
 
 def parse_german_amount(value: str) -> Decimal:
