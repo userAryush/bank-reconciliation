@@ -8,7 +8,7 @@ import pytest
 
 from data.generate_pdfs import generate_pdfs
 from reconciler.parsers.csv_parser import parse_bank_csv
-from reconciler.parsers.errors import UnsupportedLayoutError
+from reconciler.parsers.errors import LLMError, UnsupportedLayoutError
 from reconciler.parsers.llm_fallback import LLMClient, extract_pdf_with_llm
 from reconciler.parsers.statement import parse_statement
 
@@ -205,3 +205,61 @@ def test_max_pages_limit_is_enforced(statement_pdfs: tuple[Path, Path]) -> None:
 
     with pytest.raises(ValueError, match="max_pages"):
         extract_pdf_with_llm(block_pdf, RegexLLMClient(), max_pages=1)
+
+
+class PageTwoLLMErrorClient(RegexLLMClient):
+    def extract_rows(self, page_text: str, page_number: int) -> str:
+        self.calls += 1
+        if page_number == 2:
+            raise LLMError("provider unavailable on page 2")
+        return super().extract_rows(page_text, page_number)
+
+
+class PageThreeCallLimitClient(RegexLLMClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.called_pages: list[int] = []
+
+    def extract_rows(self, page_text: str, page_number: int) -> str:
+        self.called_pages.append(page_number)
+        self.calls += 1
+        if page_number == 3:
+            raise LLMError("Gemini API call limit reached.")
+        return super().extract_rows(page_text, page_number)
+
+
+def test_llm_error_on_one_page_rejects_only_that_page(
+    statement_pdfs: tuple[Path, Path],
+) -> None:
+    _, block_pdf = statement_pdfs
+    client = PageTwoLLMErrorClient()
+
+    result = extract_pdf_with_llm(block_pdf, client)
+
+    page_two_rejects = [
+        reject
+        for reject in result.rejects
+        if reject["raw_row"]["page_number"] == 2
+    ]
+    assert len(page_two_rejects) == 1
+    assert page_two_rejects[0]["row_number"] == 0
+    assert "provider unavailable on page 2" in page_two_rejects[0]["error"]
+    assert len(result.rejects) == 1
+
+
+def test_call_limit_stops_calls_and_rejects_remaining_pages(
+    statement_pdfs: tuple[Path, Path],
+) -> None:
+    _, block_pdf = statement_pdfs
+    client = PageThreeCallLimitClient()
+
+    result = extract_pdf_with_llm(block_pdf, client)
+
+    with pdfplumber.open(block_pdf) as pdf:
+        page_count = len(pdf.pages)
+
+    assert client.called_pages == [1, 2, 3]
+    assert len(result.rejects) == page_count - 2
+    assert [
+        reject["raw_row"]["page_number"] for reject in result.rejects
+    ] == list(range(3, page_count + 1))

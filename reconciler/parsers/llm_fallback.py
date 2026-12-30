@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from reconciler.models import Transaction
 from reconciler.parsers.common import ParseResult, parse_transaction_row
+from reconciler.parsers.errors import LLMError
 from reconciler.parsers.pdf_parser import check_control_totals
 
 
@@ -68,7 +69,32 @@ def extract_pdf_with_llm(
             if not page_text.strip():
                 continue
 
-            response_text = client.extract_rows(page_text, page_number)
+            try:
+                response_text = client.extract_rows(page_text, page_number)
+            except LLMError as exc:
+                rejects.append(
+                    {
+                        "row_number": 0,
+                        "raw_row": {"page_number": page_number},
+                        "error": str(exc),
+                    }
+                )
+                message = str(exc).lower()
+                if "limit" in message and "reach" in message:
+                    for remaining_page_number in range(
+                        page_number + 1, len(pdf.pages) + 1
+                    ):
+                        rejects.append(
+                            {
+                                "row_number": 0,
+                                "raw_row": {
+                                    "page_number": remaining_page_number
+                                },
+                                "error": str(exc),
+                            }
+                        )
+                    break
+                continue
             try:
                 extraction = ExtractionResponse.model_validate(
                     json.loads(_strip_json_fence(response_text))
