@@ -30,8 +30,29 @@ def test_parse_german_amount_valid(value: str, expected: Decimal) -> None:
     assert parse_german_amount(value) == expected
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("+1.482,27 EUR", Decimal("1482.27")),
+        ("+500,00", Decimal("500.00")),
+        ("+ 12,50 €", Decimal("12.50")),
+        (" +0,99 ", Decimal("0.99")),
+    ],
+)
+def test_parse_german_amount_leading_plus_valid(
+    value: str, expected: Decimal
+) -> None:
+    assert parse_german_amount(value) == expected
+
+
 @pytest.mark.parametrize("value", ["", "abc", "12,5,0"])
 def test_parse_german_amount_invalid(value: str) -> None:
+    with pytest.raises(ValueError, match="amount|Amount|Invalid"):
+        parse_german_amount(value)
+
+
+@pytest.mark.parametrize("value", ["++5,00", "+-5,00", "-+5,00", "+"])
+def test_parse_german_amount_leading_sign_invalid(value: str) -> None:
     with pytest.raises(ValueError, match="amount|Amount|Invalid"):
         parse_german_amount(value)
 
