@@ -33,6 +33,10 @@ def parse_german_amount(value: str) -> Decimal:
     normalized = normalized.strip()
     if not normalized:
         raise ValueError("Amount must not be empty")
+    if normalized.startswith("+"):
+        normalized = normalized[1:].lstrip()
+        if normalized.startswith(("+", "-")):
+            raise ValueError(f"Invalid German amount: {value!r}")
     if not _GERMAN_AMOUNT_PATTERN.fullmatch(normalized):
         raise ValueError(f"Invalid German amount: {value!r}")
 
