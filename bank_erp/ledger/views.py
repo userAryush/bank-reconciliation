@@ -1,8 +1,30 @@
-from django.db import transaction
+from decimal import Decimal, InvalidOperation
+
+from django.db import IntegrityError, transaction
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.response import Response
 
 from .models import Customer, Invoice, Payment
+
+
+_IDEMPOTENCY_CONFLICT_DETAIL = (
+    "Idempotency key was already used with a different request."
+)
+
+
+def _payment_matches_request(
+    payment: Payment,
+    invoice_number: object,
+    amount: object,
+) -> bool:
+    try:
+        request_amount = Decimal(str(amount))
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    return (
+        payment.invoice.invoice_number == invoice_number
+        and payment.amount == request_amount
+    )
 
 
 class CustomerSerializer(serializers.ModelSerializer):
@@ -108,6 +130,25 @@ class PaymentViewSet(
     def get_queryset(self):
         return super().get_queryset()
 
+    def _idempotency_response(
+        self,
+        existing: Payment,
+        invoice_number: object,
+        amount: object,
+    ) -> Response:
+        if not _payment_matches_request(existing, invoice_number, amount):
+            return Response(
+                {"detail": _IDEMPOTENCY_CONFLICT_DETAIL},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(
+            PaymentSerializer(
+                existing,
+                context=self.get_serializer_context(),
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
     def create(self, request, *args, **kwargs):
         request_key = request.data.get("idempotency_key")
         if request_key:
@@ -115,9 +156,10 @@ class PaymentViewSet(
                 idempotency_key=request_key
             ).first()
             if existing:
-                return Response(
-                    PaymentSerializer(existing, context=self.get_serializer_context()).data,
-                    status=status.HTTP_200_OK,
+                return self._idempotency_response(
+                    existing,
+                    request.data.get("invoice_number"),
+                    request.data.get("amount"),
                 )
 
         serializer = self.get_serializer(data=request.data)
@@ -128,44 +170,67 @@ class PaymentViewSet(
             idempotency_key=idempotency_key
         ).first()
         if existing:
-            return Response(
-                PaymentSerializer(existing, context=self.get_serializer_context()).data,
-                status=status.HTTP_200_OK,
+            return self._idempotency_response(
+                existing,
+                request.data.get("invoice_number"),
+                serializer.validated_data["amount"],
             )
 
         invoice = serializer.validated_data["_invoice"]
         amount = serializer.validated_data["amount"]
 
-        with transaction.atomic():
-            invoice = Invoice.objects.select_for_update().select_related("customer").get(
-                pk=invoice.pk
-            )
-            if invoice.status == Invoice.Status.PAID:
-                return Response(
-                    {"detail": "Invoice is already paid."},
-                    status=status.HTTP_400_BAD_REQUEST,
+        try:
+            with transaction.atomic():
+                invoice = Invoice.objects.select_for_update().select_related("customer").get(
+                    pk=invoice.pk
                 )
-            if amount > invoice.balance:
-                return Response(
-                    {"detail": "Payment amount exceeds the invoice balance."},
-                    status=status.HTTP_400_BAD_REQUEST,
+                existing = Payment.objects.select_related("invoice").filter(
+                    idempotency_key=idempotency_key
+                ).first()
+                if existing:
+                    return self._idempotency_response(
+                        existing,
+                        request.data.get("invoice_number"),
+                        amount,
+                    )
+
+                if invoice.status == Invoice.Status.PAID:
+                    return Response(
+                        {"detail": "Invoice is already paid."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if amount > invoice.balance:
+                    return Response(
+                        {"detail": "Payment amount exceeds the invoice balance."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                payment = Payment.objects.create(
+                    invoice=invoice,
+                    amount=amount,
+                    reference=serializer.validated_data.get("reference", ""),
+                    idempotency_key=idempotency_key,
                 )
 
-            payment = Payment.objects.create(
-                invoice=invoice,
-                amount=amount,
-                reference=serializer.validated_data.get("reference", ""),
-                idempotency_key=idempotency_key,
+                paid = invoice.amount_paid
+                if paid >= invoice.amount:
+                    invoice.status = Invoice.Status.PAID
+                elif paid > 0:
+                    invoice.status = Invoice.Status.PARTIALLY_PAID
+                else:
+                    invoice.status = Invoice.Status.OPEN
+                invoice.save(update_fields=["status"])
+        except IntegrityError:
+            existing = Payment.objects.select_related("invoice").filter(
+                idempotency_key=idempotency_key
+            ).first()
+            if existing is None:
+                raise
+            return self._idempotency_response(
+                existing,
+                request.data.get("invoice_number"),
+                amount,
             )
-
-            paid = invoice.amount_paid
-            if paid >= invoice.amount:
-                invoice.status = Invoice.Status.PAID
-            elif paid > 0:
-                invoice.status = Invoice.Status.PARTIALLY_PAID
-            else:
-                invoice.status = Invoice.Status.OPEN
-            invoice.save(update_fields=["status"])
 
         result = PaymentSerializer(
             payment,

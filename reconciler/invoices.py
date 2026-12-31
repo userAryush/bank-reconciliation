@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 class Invoice(BaseModel):
     invoice_number: str
-    customer_id: str
+    customer_id: str | None = None
     customer_name: str
     amount: Decimal
     balance: Decimal

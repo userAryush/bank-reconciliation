@@ -1,5 +1,5 @@
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from reconciler.invoices import load_invoices_csv
@@ -73,6 +73,47 @@ def main() -> None:
         print(
             f"{scenario:<18} {len(rows):>13} "
             f"{correct:>8} {wrong:>8} {no_match:>9}"
+        )
+
+    print(
+        "\nScenario confidence and amount status"
+    )
+    print(
+        f"{'Scenario':<18} {'>=0.90':>8} {'0.50-0.89':>11} "
+        f"{'<0.50':>8} {'exact':>7} {'sum_exact':>11} "
+        f"{'partial':>9} {'over':>6} {'mismatch':>10} {'unknown':>9}"
+    )
+    for scenario in sorted(scenarios):
+        scenario_rows = scenarios[scenario]
+        scenario_results = [
+            result
+            for result in results
+            if result.row_number in scenario_rows
+        ]
+        top_band = sum(
+            result.confidence >= CONFIDENCE_HIGH
+            for result in scenario_results
+        )
+        middle_band = sum(
+            0.50 <= result.confidence < CONFIDENCE_HIGH
+            for result in scenario_results
+        )
+        low_band = sum(
+            result.confidence < 0.50
+            for result in scenario_results
+        )
+        status_counts = Counter(
+            result.amount_status for result in scenario_results
+        )
+        print(
+            f"{scenario:<18} {top_band:>8} {middle_band:>11} "
+            f"{low_band:>8} "
+            f"{status_counts['exact']:>7} "
+            f"{status_counts['sum_exact']:>11} "
+            f"{status_counts['partial']:>9} "
+            f"{status_counts['over']:>6} "
+            f"{status_counts['mismatch']:>10} "
+            f"{status_counts['unknown']:>9}"
         )
 
     confident_wrong: list[tuple[object, object, set[str], set[str]]] = []
