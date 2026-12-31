@@ -135,3 +135,100 @@ def test_unauthenticated_requests_rejected():
         {"invoice_number": "INV-2025-0001", "amount": "1.00", "idempotency_key": "no-auth"},
         format="json",
     ).status_code in (401, 403)
+
+
+@pytest.mark.django_db
+def test_same_idempotency_key_and_request_returns_same_payment(api_client, invoice):
+    payload = {
+        "invoice_number": invoice.invoice_number,
+        "amount": "100.00",
+        "reference": "Replay test",
+        "idempotency_key": "same-request-replay",
+    }
+
+    first = api_client.post("/api/payments/", payload, format="json")
+    second = api_client.post("/api/payments/", payload, format="json")
+
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.data["id"] == first.data["id"]
+    assert Payment.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_same_key_with_different_amount_conflicts_without_changing_payment(
+    api_client, invoice
+):
+    payload = {
+        "invoice_number": invoice.invoice_number,
+        "amount": "100.00",
+        "reference": "Original",
+        "idempotency_key": "different-amount",
+    }
+    original = api_client.post("/api/payments/", payload, format="json")
+
+    changed = api_client.post(
+        "/api/payments/",
+        {**payload, "amount": "200.00", "reference": "Changed"},
+        format="json",
+    )
+
+    assert original.status_code == 201
+    assert changed.status_code == 409
+    assert changed.data == {
+        "detail": "Idempotency key was already used with a different request."
+    }
+    assert Payment.objects.count() == 1
+    payment = Payment.objects.get(id=original.data["id"])
+    assert payment.amount == Decimal("100.00")
+    assert payment.reference == "Original"
+
+
+@pytest.mark.django_db
+def test_same_key_with_different_invoice_conflicts(api_client, invoice):
+    other_invoice = Invoice.objects.create(
+        invoice_number="INV-2025-0002",
+        customer=invoice.customer,
+        amount=Decimal("1000.00"),
+        due_date="2025-02-28",
+    )
+    payload = {
+        "invoice_number": invoice.invoice_number,
+        "amount": "100.00",
+        "idempotency_key": "different-invoice",
+    }
+    first = api_client.post("/api/payments/", payload, format="json")
+
+    changed = api_client.post(
+        "/api/payments/",
+        {**payload, "invoice_number": other_invoice.invoice_number},
+        format="json",
+    )
+
+    assert first.status_code == 201
+    assert changed.status_code == 409
+    assert changed.data == {
+        "detail": "Idempotency key was already used with a different request."
+    }
+    assert Payment.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_idempotency_amount_comparison_uses_decimal(api_client, invoice):
+    payload = {
+        "invoice_number": invoice.invoice_number,
+        "amount": "100.0",
+        "idempotency_key": "decimal-equality",
+    }
+
+    first = api_client.post("/api/payments/", payload, format="json")
+    replay = api_client.post(
+        "/api/payments/",
+        {**payload, "amount": "100.00"},
+        format="json",
+    )
+
+    assert first.status_code == 201
+    assert replay.status_code == 200
+    assert replay.data["id"] == first.data["id"]
+    assert Payment.objects.count() == 1
