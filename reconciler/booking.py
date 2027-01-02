@@ -14,6 +14,7 @@ from reconciler.models import Transaction
 class BookingError:
     invoice_number: str
     message: str
+    error_type: str = "ERPError"
 
 
 @dataclass
@@ -47,6 +48,7 @@ def book_decision(client, tx: Transaction, decision: Decision) -> BookingOutcome
                 BookingError(
                     invoice_number=invoice_number,
                     message=str(exc),
+                    error_type=type(exc).__name__,
                 )
             )
 
