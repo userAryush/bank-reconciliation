@@ -219,6 +219,23 @@ python -m pip install -r requirements-reconciler.txt
 python -m pytest tests\test_csv_parser.py
 ```
 
+### Run reconciliation
+
+Configure `ERP_URL` and `ERP_TOKEN` in `bank_erp\.env` or the repository-root
+`.env`, then run from the repository root:
+
+```powershell
+python -m reconciler.run data\output\bank_statement.csv --dry-run
+python -m reconciler.run data\output\bank_statement.csv
+python -m reconciler.exceptions_cli list
+python -m data.verify_run 1
+```
+
+Use `--allow-reprocess` to explicitly run a statement whose SHA-256 has already
+been processed, `--db PATH` to select a reconciliation database, and
+`--use-llm` to enable Gemini fallback extraction. The local database defaults
+to `var\reconciler.db`.
+
 ---
 
 ## Roadmap
